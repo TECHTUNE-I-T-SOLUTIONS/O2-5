@@ -8,13 +8,16 @@ const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
 const supabase = createClient(supabaseUrl, supabaseKey)
 
-export async function POST() {
+export async function POST(request: Request) {
   try {
-    console.log('[CRON] Daily prediction trigger received at:', new Date().toISOString())
+    const { searchParams } = new URL(request.url)
+    const dateParam = searchParams.get('date') || undefined
+    const targetDate = dateParam ? new Date(dateParam) : undefined
+    console.log('[CRON] Daily prediction trigger received at:', new Date().toISOString(), targetDate ? `for ${dateParam}` : '')
     
     // Fire and forget - start the prediction process in background
     // We don't await it so the response returns immediately
-    triggerPredictions().catch(error => {
+    triggerPredictions(targetDate).catch(error => {
       console.error('[CRON] Background prediction error:', error)
     })
     
@@ -22,7 +25,8 @@ export async function POST() {
     return NextResponse.json({ 
       success: true, 
       message: 'Prediction process started in background',
-      triggeredAt: new Date().toISOString()
+      triggeredAt: new Date().toISOString(),
+      ...(targetDate ? { forDate: targetDate.toISOString().split('T')[0] } : {})
     })
   } catch (error: any) {
     console.error('[CRON] Trigger error:', error)
@@ -34,7 +38,7 @@ export async function POST() {
 }
 
 // Separate function to run in background - calls sync functions directly
-async function triggerPredictions() {
+async function triggerPredictions(targetDate?: Date) {
   try {
     console.log('[CRON] Starting background prediction process...')
     
@@ -42,7 +46,7 @@ async function triggerPredictions() {
     const now = new Date()
     const utc = now.getTime() + (now.getTimezoneOffset() * 60000)
     const nigeriaTime = new Date(utc + (3600000 * 1))
-    const today = new Date(nigeriaTime)
+    const today = targetDate ? new Date(targetDate) : new Date(nigeriaTime)
     today.setUTCHours(0, 0, 0, 0)
     const todayDate = today.toISOString().split('T')[0]
     
@@ -154,6 +158,6 @@ async function triggerPredictions() {
 }
 
 // Also support GET for cron-job.org (some services use GET)
-export async function GET() {
-  return POST()
+export async function GET(request: Request) {
+  return POST(request)
 }

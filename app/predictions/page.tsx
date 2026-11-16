@@ -27,11 +27,20 @@ export default function PredictionsPage() {
   }
   
   const currentNigerianDate = getNigerianDate()
+  const [selectedDate, setSelectedDate] = useState(currentNigerianDate)
+  const [running, setRunning] = useState(false)
+
+  const addDays = (dateStr: string, days: number) => {
+    const d = new Date(dateStr)
+    d.setUTCDate(d.getUTCDate() + days)
+    return d.toISOString().split('T')[0]
+  }
+  const maxSelectableDate = addDays(currentNigerianDate, 7)
 
   const fetchPredictions = async () => {
     setDataLoading(true)
     try {
-      const dateParam = `&date=${currentNigerianDate}`
+      const dateParam = `&date=${selectedDate}`
       const [over25, winDraw, gg] = await Promise.all([
         fetch(`/api/predictions?limit=100&type=OVER_2_5${dateParam}`).then(r => r.json()),
         fetch(`/api/predictions?limit=100&type=WIN_DRAW${dateParam}`).then(r => r.json()),
@@ -95,10 +104,36 @@ export default function PredictionsPage() {
     }
   }
 
+  const runPredictions = async () => {
+    setRunning(true)
+    setMessage(`🔄 Running predictions for ${selectedDate}...`)
+    try {
+      const res = await fetch('/api/predictions/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: selectedDate, days: 1, predictionTypes: ['OVER_2_5', 'WIN_DRAW', 'GG'] })
+      })
+      const data = await res.json()
+      if (data.success) {
+        setMessage(`✓ Predictions generated for ${selectedDate}`)
+        setTimeout(() => {
+          fetchPredictions()
+          setMessage('')
+        }, 2000)
+      } else {
+        setMessage(`✗ Failed: ${data.error}`)
+      }
+    } catch (error) {
+      setMessage(`✗ Error: ${(error as Error).message}`)
+    } finally {
+      setRunning(false)
+    }
+  }
+
   useEffect(() => {
     fetchPredictions()
     checkSyncStatus()
-  }, [])
+  }, [selectedDate])
 
   return (
     <>
@@ -112,6 +147,17 @@ export default function PredictionsPage() {
               <div className="flex items-center gap-2 mt-2 text-xs sm:text-sm text-muted-foreground">
                 <Calendar className="h-3 w-3 sm:h-4 sm:w-4" />
                 <span className="truncate">{format(new Date(currentNigerianDate), 'EEEE, MMMM d, yyyy')} (Nigerian Time)</span>
+                <div className="flex items-center gap-2 mt-2 text-xs sm:text-sm">
+                  <label className="text-muted-foreground sm:mr-1">View/run for</label>
+                  <input
+                    type="date"
+                    value={selectedDate}
+                    onChange={(e) => setSelectedDate(e.target.value)}
+                    min={currentNigerianDate}
+                    max={maxSelectableDate}
+                    className="border border-input bg-background rounded-md px-2 py-1 text-sm sm:ml-2"
+                  />
+                </div>
               </div>
             </div>
             <div className="flex flex-col items-end gap-3 w-full sm:w-auto">
@@ -133,6 +179,23 @@ export default function PredictionsPage() {
                   <>
                     <RefreshCw className="mr-2 h-4 w-4" />
                     Generate Predictions
+                  </>
+                )}
+              </Button>
+              <Button
+                onClick={runPredictions}
+                disabled={running || dataLoading}
+                className="bg-accent text-accent-foreground hover:bg-accent/90 w-full sm:w-auto min-w-[160px] sm:ml-3"
+              >
+                {running ? (
+                  <>
+                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
+                    Running...
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw className="mr-2 h-4 w-4" />
+                    Run for {selectedDate}
                   </>
                 )}
               </Button>

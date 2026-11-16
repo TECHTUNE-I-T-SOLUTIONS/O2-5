@@ -522,39 +522,46 @@ export async function calculateWinDrawPredictions(matchId: number): Promise<WinD
   }
 }
 
-export async function processAllWinDrawPredictions() {
+export async function processAllWinDrawPredictions(targetDate?: Date): Promise<{ processed: number; failed: number; skipped: number; matchCount: number }> {
   console.log('[WIN-DRAW] Processing Win/Draw predictions...')
-  
+
   // Get current date in Nigerian time (UTC+1)
   const now = new Date()
   const utc = now.getTime() + (now.getTimezoneOffset() * 60000)
   const nigeriaTime = new Date(utc + (3600000 * 1))
   const today = new Date(nigeriaTime)
   today.setUTCHours(0, 0, 0, 0)
-  
-  // Get end of today (midnight tomorrow)
-  const tomorrow = new Date(today)
-  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1)
-  
+
+  // Default to today; otherwise use the requested date (midnight, same Nigerian-time convention)
+  const start = targetDate ? new Date(targetDate) : today
+  start.setUTCHours(0, 0, 0, 0)
+
+  // Get end of the target day (midnight the next day)
+  const end = new Date(start)
+  end.setUTCDate(start.getUTCDate() + 1)
+
+  const label = targetDate ? start.toISOString().split('T')[0] : 'today'
+  console.log(`[WIN-DRAW] Processing Win/Draw predictions for ${label}...`)
+
   const { data: upcomingMatches } = await supabase
-    .from('fd_matches')
-    .select('id, utc_date, home_team:fd_teams!home_team_id(name), away_team:fd_teams!away_team_id(name), competition:fd_competitions!competition_id(name)')
-    .in('status', ['SCHEDULED', 'TIMED', 'IN_PLAY', 'PAUSED'])
-    .gte('utc_date', today.toISOString())
-    .lt('utc_date', tomorrow.toISOString())
-    .order('utc_date', { ascending: true })
+  .from('fd_matches')
+  .select('id, utc_date, home_team:fd_teams!home_team_id(name), away_team:fd_teams!away_team_id(name), competition:fd_competitions!competition_id(name)')
+  .in('status', ['SCHEDULED', 'TIMED', 'IN_PLAY', 'PAUSED'])
+  .gte('utc_date', start.toISOString())
+  .lt('utc_date', end.toISOString())
+  .order('utc_date', { ascending: true })
 
   if (!upcomingMatches || upcomingMatches.length === 0) {
-    console.log('[WIN-DRAW] No upcoming matches found')
-    return
+    console.log(`[WIN-DRAW] No upcoming matches found for ${label}`)
+    return { processed: 0, failed: 0, skipped: 0, matchCount: 0 }
   }
 
-  // Get match IDs that already have WIN_DRAW predictions for today
+  // Get match IDs that already have WIN_DRAW predictions for these matches
   const { data: existingPredictions } = await supabase
-    .from('fd_predictions')
-    .select('match_id')
-    .eq('prediction_type', 'WIN_DRAW')
-    .in('match_id', upcomingMatches.map(m => m.id))
+  .from('fd_predictions')
+  .select('match_id')
+  .eq('prediction_type', 'WIN_DRAW')
+  .in('match_id', upcomingMatches.map(m => m.id))
 
   const existingMatchIds = new Set(existingPredictions?.map(p => p.match_id) || [])
   const matchesToProcess = upcomingMatches.filter(m => !existingMatchIds.has(m.id))
@@ -563,7 +570,7 @@ export async function processAllWinDrawPredictions() {
 
   let processedCount = 0
   let failedCount = 0
-  
+
   for (const m of matchesToProcess) {
     try {
       const result = await calculateWinDrawPredictions(m.id)
@@ -585,7 +592,7 @@ export async function processAllWinDrawPredictions() {
           confidence_score: result.confidenceScore,
           analysis_explanation: result.analysisExplanation
         }, { onConflict: 'match_id,prediction_type' })
-        
+
         processedCount++
         if (processedCount % 5 === 0) {
           console.log(`[WIN-DRAW] Progress: ${processedCount}/${matchesToProcess.length} matches processed`)
@@ -597,6 +604,8 @@ export async function processAllWinDrawPredictions() {
       // Continue with next match
     }
   }
-  
-  console.log(`[WIN-DRAW] Completed: ${processedCount} successful, ${failedCount} failed`)
+
+  const skipped = existingMatchIds.size
+  console.log(`[WIN-DRAW] Completed for ${label}: ${processedCount} successful, ${failedCount} failed, ${skipped} skipped (already predicted)`)
+  return { processed: processedCount, failed: failedCount, skipped, matchCount: upcomingMatches.length }
 }
