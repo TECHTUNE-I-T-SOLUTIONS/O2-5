@@ -77,7 +77,7 @@ export default async function Home() {
         <div className="bg-muted/30 border-b border-border">
           <div className="max-w-7xl mx-auto px-4 py-8 sm:py-16">
             <h1 className="text-3xl sm:text-4xl md:text-5xl font-black mb-4 tracking-tight">O2-5 PREDICTION PLATFORM</h1>
-            <p className="text-base sm:text-lg md:text-xl text-muted-foreground max-w-2xl">Advanced AI-powered statistical analysis for Over/Under 2.5 goal markets.</p>
+            <p className="text-base sm:text-lg md:text-xl text-muted-foreground max-w-2xl">Data-driven statistical analysis for Over/Under 2.5 goal markets.</p>
           </div>
         </div>
 
@@ -109,7 +109,7 @@ export default async function Home() {
         <section className="mb-12 sm:mb-16" id="predictions">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-4 sm:mb-6 gap-4">
             <div>
-              <h2 className="text-xl sm:text-2xl font-bold text-accent">AI Over 2.5 Predictions</h2>
+              <h2 className="text-xl sm:text-2xl font-bold text-accent">Over 2.5 Predictions</h2>
               <p className="text-sm text-muted-foreground">High confidence picks from our algorithm</p>
             </div>
             <div className="flex flex-col sm:flex-row items-center gap-3">

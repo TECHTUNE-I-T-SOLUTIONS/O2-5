@@ -16,7 +16,7 @@ export default function ContactUs() {
             <div>
               <h1 className="text-5xl font-black mb-6 tracking-tight">GET IN TOUCH</h1>
               <p className="text-xl text-muted-foreground mb-12">
-                Have questions about our AI predictions or need technical support? We're here to help.
+                Have questions about our predictions or need technical support? We're here to help.
               </p>
 
               <div className="space-y-8">

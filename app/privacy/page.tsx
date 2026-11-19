@@ -30,7 +30,7 @@ export default function PrivacyPolicy() {
               </p>
               <ul className="list-disc pl-6 mt-2">
                 <li>Personalize your experience and leaderboard ranking.</li>
-                <li>Improve our AI prediction algorithms.</li>
+                <li>Improve our statistical prediction models.</li>
                 <li>Send technical notices, updates, and security alerts.</li>
                 <li>Respond to your comments and questions.</li>
               </ul>

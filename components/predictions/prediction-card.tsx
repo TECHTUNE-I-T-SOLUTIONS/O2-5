@@ -39,34 +39,12 @@ interface PredictionCardProps {
 
 export default function PredictionCard({ prediction }: PredictionCardProps) {
   const [mounted, setMounted] = useState(false)
-  const [enhancing, setEnhancing] = useState(false)
-  const [aiExplanation, setAiExplanation] = useState<string | null>(prediction.ai_explanation || null)
-  const [showDetailsModal, setShowDetailsModal] = useState(false)
-  const [localPrediction, setLocalPrediction] = useState(prediction)
+    const [showDetailsModal, setShowDetailsModal] = useState(false)
+  const localPrediction = prediction
 
   useEffect(() => {
     setMounted(true)
   }, [])
-
-  const handleEnhanceWithAI = async () => {
-    setEnhancing(true)
-    try {
-      const response = await fetch('/api/predictions/enhance', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ predictionId: prediction.id })
-      })
-      const data = await response.json()
-      if (data.success) {
-        setAiExplanation(data.aiExplanation)
-        setLocalPrediction({ ...localPrediction, ai_explanation: data.aiExplanation })
-      }
-    } catch (error) {
-      console.error('Failed to enhance with AI:', error)
-    } finally {
-      setEnhancing(false)
-    }
-  }
 
   const predictionType = localPrediction.prediction_type || 'OVER_2_5'
   
@@ -216,22 +194,19 @@ export default function PredictionCard({ prediction }: PredictionCardProps) {
               </span>
             </div>
             <div className="flex flex-col items-end">
-              <span className="text-[7px] sm:text-[8px] text-muted-foreground uppercase font-bold">AI Verdict</span>
+              <span className="text-[7px] sm:text-[8px] text-muted-foreground uppercase font-bold">Model verdict</span>
               <span className={`text-[10px] sm:text-xs font-black uppercase ${display.color}`}>{display.label}</span>
             </div>
           </div>
 
-          {/* Show AI explanation if available, otherwise show algorithm explanation */}
-          <div className="bg-muted/30 border border-border/50 rounded-xl p-2 sm:p-3 text-[9px] sm:text-[10px]">
-            <p className="text-muted-foreground line-clamp-2 sm:line-clamp-none">
-              {aiExplanation || localPrediction.analysis_explanation || 'No explanation available'}
-            </p>
-            {aiExplanation && (
-              <span className="text-[8px] sm:text-[10px] text-accent font-bold mt-1 block">✨ AI Enhanced</span>
-            )}
-          </div>
+          {/* Model explanation */}
+ <div className="bg-muted/30 border border-border/50 rounded-xl p-2 sm:p-3 text-[9px] sm:text-[10px]">
+ <p className="text-muted-foreground line-clamp-2 sm:line-clamp-none">
+ {localPrediction.analysis_explanation || 'Model explanation unavailable'}
+ </p>
+ </div>
 
-          {/* View Full Details Button */}
+ {/* View Full Details Button */}
           <Button
             onClick={() => setShowDetailsModal(true)}
             variant="outline"
@@ -241,17 +216,6 @@ export default function PredictionCard({ prediction }: PredictionCardProps) {
             <Eye className="h-3 w-3 mr-1" />
             View Full Details
           </Button>
-
-          {/* Enhance with AI button */}
-          {!aiExplanation && (
-            <button
-              onClick={handleEnhanceWithAI}
-              disabled={enhancing}
-              className="w-full py-1.5 sm:py-2 px-2 sm:px-3 bg-accent/10 hover:bg-accent/20 border border-accent/30 rounded-xl text-[9px] sm:text-[10px] font-bold text-accent transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {enhancing ? '✨ Enhancing...' : '✨ Enhance with AI'}
-            </button>
-          )}
 
           {/* Testimony Form */}
           <TestimonyForm 

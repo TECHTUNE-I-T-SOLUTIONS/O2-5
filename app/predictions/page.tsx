@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { Header } from '@/components/header'
 import { Footer } from '@/components/footer'
 import PredictionsList from '@/components/predictions/predictions-list'
@@ -9,131 +9,96 @@ import { Button } from '@/components/ui/button'
 import { RefreshCw, Calendar } from 'lucide-react'
 import { format } from 'date-fns'
 
+const MARKETS = ['OVER_2_5', 'WIN_DRAW', 'GG'] as const
+type Market = typeof MARKETS[number]
+
+const getNigerianDate = () => new Date(Date.now() + 60 * 60 * 1000).toISOString().slice(0, 10)
+
+const addDays = (dateStr: string, days: number) => {
+  const d = new Date(`${dateStr}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + days)
+  return d.toISOString().slice(0, 10)
+}
+
+async function jsonOrThrow(url: string, init?: RequestInit) {
+  const response = await fetch(url, init)
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`)
+  return data
+}
+
 export default function PredictionsPage() {
   const [over25Predictions, setOver25Predictions] = useState<any[]>([])
   const [winDrawPredictions, setWinDrawPredictions] = useState<any[]>([])
   const [ggPredictions, setGgPredictions] = useState<any[]>([])
-  const [loading, setLoading] = useState(false)
-  const [message, setMessage] = useState('')
   const [dataLoading, setDataLoading] = useState(true)
-  const [syncComplete, setSyncComplete] = useState(false)
-  
-  // Get current date in Nigerian time (UTC+1)
-  const getNigerianDate = () => {
-    const now = new Date()
-    const utc = now.getTime() + (now.getTimezoneOffset() * 60000)
-    const nigeriaTime = new Date(utc + (3600000 * 1)) // UTC+1
-    return nigeriaTime.toISOString().split('T')[0]
-  }
-  
+  const [running, setRunning] = useState(false)
+  const [message, setMessage] = useState('')
+
   const currentNigerianDate = getNigerianDate()
   const [selectedDate, setSelectedDate] = useState(currentNigerianDate)
-  const [running, setRunning] = useState(false)
-
-  const addDays = (dateStr: string, days: number) => {
-    const d = new Date(dateStr)
-    d.setUTCDate(d.getUTCDate() + days)
-    return d.toISOString().split('T')[0]
-  }
   const maxSelectableDate = addDays(currentNigerianDate, 7)
 
-  const fetchPredictions = async () => {
+  const loadPredictions = useCallback(async (signal?: AbortSignal) => {
     setDataLoading(true)
     try {
-      const dateParam = `&date=${selectedDate}`
-      const [over25, winDraw, gg] = await Promise.all([
-        fetch(`/api/predictions?limit=100&type=OVER_2_5${dateParam}`).then(r => r.json()),
-        fetch(`/api/predictions?limit=100&type=WIN_DRAW${dateParam}`).then(r => r.json()),
-        fetch(`/api/predictions?limit=100&type=GG${dateParam}`).then(r => r.json())
-      ])
-      setOver25Predictions(over25 || [])
-      setWinDrawPredictions(winDraw || [])
-      setGgPredictions(gg || [])
+      const results = await Promise.all(MARKETS.map(type =>
+        jsonOrThrow(`/api/predictions?limit=100&type=${type}&date=${selectedDate}`, { signal })
+      ))
+      if (signal?.aborted) return
+      if (!results.every(Array.isArray)) throw new Error('Prediction API returned invalid data')
+      setOver25Predictions(results[0])
+      setWinDrawPredictions(results[1])
+      setGgPredictions(results[2])
+      setMessage('')
     } catch (error) {
-      console.error('Failed to fetch predictions:', error)
-    } finally {
-      setDataLoading(false)
-    }
-  }
-
-  const checkSyncStatus = async () => {
-    try {
-      const res = await fetch(`/api/sync/status?date=${currentNigerianDate}`)
-      const data = await res.json()
-      if (data.success && data.syncStatus) {
-        const completedTypes = data.syncStatus.prediction_types_generated || []
-        const allTypes = ['OVER_2_5', 'WIN_DRAW', 'GG']
-        setSyncComplete(allTypes.every(type => completedTypes.includes(type)))
+      if ((error as Error).name !== 'AbortError') {
+        setOver25Predictions([])
+        setWinDrawPredictions([])
+        setGgPredictions([])
+        setMessage(`✗ Could not load predictions: ${(error as Error).message}`)
       }
-    } catch (error) {
-      console.error('Failed to check sync status:', error)
-    }
-  }
-
-  const generatePredictions = async () => {
-    setLoading(true)
-    setMessage('🔄 Starting data sync and predictions...')
-    try {
-      const res = await fetch('/api/sync/football-data', { method: 'POST' })
-      const data = await res.json()
-      
-      if (data.success) {
-        if (data.alreadyComplete) {
-          setMessage('✓ Predictions already generated for today')
-          setSyncComplete(true)
-        } else {
-          const details = []
-          if (data.usedFallback) details.push('API-Football fallback')
-          if (data.successRate) details.push(`${data.successRate} predictions completed`)
-          
-          setMessage(`✓ ${data.message}${details.length > 0 ? ` (${details.join(', ')})` : ''}`)
-          
-          setTimeout(() => {
-            fetchPredictions()
-            checkSyncStatus()
-            setMessage('')
-          }, 3000)
-        }
-      } else {
-        setMessage(`✗ Failed: ${data.error}`)
-      }
-    } catch (error) {
-      setMessage(`✗ Error: ${(error as Error).message}`)
     } finally {
-      setLoading(false)
+      if (!signal?.aborted) setDataLoading(false)
     }
-  }
+  }, [selectedDate])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    loadPredictions(controller.signal)
+    return () => controller.abort()
+  }, [loadPredictions])
 
   const runPredictions = async () => {
     setRunning(true)
-    setMessage(`🔄 Running predictions for ${selectedDate}...`)
+    setMessage(`🔄 Calculating all three markets for ${selectedDate}...`)
     try {
-      const res = await fetch('/api/predictions/run', {
+      const data = await jsonOrThrow('/api/predictions/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date: selectedDate, days: 1, predictionTypes: ['OVER_2_5', 'WIN_DRAW', 'GG'] })
+        body: JSON.stringify({
+          date: selectedDate,
+          days: 1,
+          predictionTypes: MARKETS,
+          force: true
+        })
       })
-      const data = await res.json()
-      if (data.success) {
-        setMessage(`✓ Predictions generated for ${selectedDate}`)
-        setTimeout(() => {
-          fetchPredictions()
-          setMessage('')
-        }, 2000)
-      } else {
-        setMessage(`✗ Failed: ${data.error}`)
-      }
+
+      const dayResults = data.results?.[selectedDate] || {}
+      const summary = MARKETS.map((type: Market) => {
+        const result = dayResults[type]
+        if (!result || result.error) return `${type}: error`
+        return `${type}: ${result.processed} updated, ${result.failed} failed`
+      }).join(' · ')
+
+      setMessage(`✓ ${data.from || selectedDate}: ${summary}`)
+      await loadPredictions()
     } catch (error) {
-      setMessage(`✗ Error: ${(error as Error).message}`)
+      setMessage(`✗ Failed: ${(error as Error).message}`)
     } finally {
       setRunning(false)
     }
   }
-
-  useEffect(() => {
-    fetchPredictions()
-    checkSyncStatus()
-  }, [selectedDate])
 
   return (
     <>
@@ -143,71 +108,50 @@ export default function PredictionsPage() {
           <div className="mb-8 sm:mb-12 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex-1">
               <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold mb-2 text-accent">Algorithm Predictions</h1>
-              <p className="text-sm text-muted-foreground">Advanced AI-powered predictions for multiple markets based on statistical analysis.</p>
+              <p className="text-sm text-muted-foreground">
+                Probabilities from completed match data using a Poisson outcome model. No simulated player availability.
+              </p>
               <div className="flex items-center gap-2 mt-2 text-xs sm:text-sm text-muted-foreground">
                 <Calendar className="h-3 w-3 sm:h-4 sm:w-4" />
-                <span className="truncate">{format(new Date(currentNigerianDate), 'EEEE, MMMM d, yyyy')} (Nigerian Time)</span>
-                <div className="flex items-center gap-2 mt-2 text-xs sm:text-sm">
-                  <label className="text-muted-foreground sm:mr-1">View/run for</label>
-                  <input
-                    type="date"
-                    value={selectedDate}
-                    onChange={(e) => setSelectedDate(e.target.value)}
-                    min={currentNigerianDate}
-                    max={maxSelectableDate}
-                    className="border border-input bg-background rounded-md px-2 py-1 text-sm sm:ml-2"
-                  />
-                </div>
+                <span className="truncate">{format(new Date(`${currentNigerianDate}T00:00:00Z`), 'EEEE, MMMM d, yyyy')} (Nigerian Time)</span>
+                <label className="text-muted-foreground sm:ml-4">View/run for</label>
+                <input
+                  type="date"
+                  value={selectedDate}
+                  onChange={(e) => setSelectedDate(e.target.value)}
+                  min={currentNigerianDate}
+                  max={maxSelectableDate}
+                  className="border border-input bg-background rounded-md px-2 py-1 text-sm"
+                />
               </div>
             </div>
             <div className="flex flex-col items-end gap-3 w-full sm:w-auto">
-              <Button 
-                onClick={generatePredictions}
-                disabled={loading || dataLoading || syncComplete}
-                className={`${syncComplete ? 'bg-green-600 hover:bg-green-700' : 'bg-accent text-accent-foreground hover:bg-accent/90'} w-full sm:w-auto min-w-[140px] sm:min-w-[180px]`}
-              >
-                {loading ? (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                    Processing...
-                  </>
-                ) : syncComplete ? (
-                  <>
-                    ✓ Already Generated
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4" />
-                    Generate Predictions
-                  </>
-                )}
-              </Button>
               <Button
                 onClick={runPredictions}
                 disabled={running || dataLoading}
-                className="bg-accent text-accent-foreground hover:bg-accent/90 w-full sm:w-auto min-w-[160px] sm:ml-3"
+                className="bg-accent text-accent-foreground hover:bg-accent/90 w-full sm:w-auto min-w-[180px]"
               >
                 {running ? (
                   <>
                     <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                    Running...
+                    Calculating...
                   </>
                 ) : (
                   <>
                     <RefreshCw className="mr-2 h-4 w-4" />
-                    Run for {selectedDate}
+                    Generate for {selectedDate}
                   </>
                 )}
               </Button>
               {message && (
                 <div className={`text-[10px] sm:text-xs max-w-full sm:max-w-xs text-right px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg ${
-                  message.startsWith('✓') 
-                    ? 'bg-green-500/10 text-green-500 border border-green-500/20' 
+                  message.startsWith('✓')
+                    ? 'bg-green-500/10 text-green-500 border border-green-500/20'
                     : message.startsWith('✗')
-                    ? 'bg-red-500/10 text-red-500 border border-red-500/20'
-                    : 'bg-accent/10 text-accent border border-accent/20'
+                      ? 'bg-red-500/10 text-red-500 border border-red-500/20'
+                      : 'bg-accent/10 text-accent border border-accent/20'
                 }`}>
-                  <span className="truncate block">{message}</span>
+                  <span className="block">{message}</span>
                 </div>
               )}
             </div>
@@ -229,25 +173,37 @@ export default function PredictionsPage() {
               <TabsContent value="over25">
                 <div className="mb-4 sm:mb-6">
                   <h2 className="text-lg sm:text-xl md:text-2xl font-bold mb-2">Over 2.5 Goals Predictions</h2>
-                  <p className="text-xs sm:text-sm text-muted-foreground">Matches with high probability of 3+ goals based on scoring patterns and defensive stats.</p>
+                  <p className="text-xs sm:text-sm text-muted-foreground">{over25Predictions.length} matches · model probability of 3+ goals.</p>
                 </div>
-                <PredictionsList initialPredictions={over25Predictions || []} predictionType="OVER_2_5" />
+                <PredictionsList
+                  initialPredictions={over25Predictions}
+                  predictionType="OVER_2_5"
+                  date={selectedDate}
+                />
               </TabsContent>
 
               <TabsContent value="windraw">
                 <div className="mb-4 sm:mb-6">
                   <h2 className="text-lg sm:text-xl md:text-2xl font-bold mb-2">Win/Draw Predictions</h2>
-                  <p className="text-xs sm:text-sm text-muted-foreground">Predictions based on team form, league position, and defensive strength.</p>
+                  <p className="text-xs sm:text-sm text-muted-foreground">{winDrawPredictions.length} matches · strongest win-or-draw side from the same goal model.</p>
                 </div>
-                <PredictionsList initialPredictions={winDrawPredictions || []} predictionType="WIN_DRAW" />
+                <PredictionsList
+                  initialPredictions={winDrawPredictions}
+                  predictionType="WIN_DRAW"
+                  date={selectedDate}
+                />
               </TabsContent>
 
               <TabsContent value="gg">
                 <div className="mb-4 sm:mb-6">
                   <h2 className="text-lg sm:text-xl md:text-2xl font-bold mb-2">Both Teams to Score (GG)</h2>
-                  <p className="text-xs sm:text-sm text-muted-foreground">Matches where both teams are likely to score based on offensive and defensive form.</p>
+                  <p className="text-xs sm:text-sm text-muted-foreground">{ggPredictions.length} matches · model probability that both teams score.</p>
                 </div>
-                <PredictionsList initialPredictions={ggPredictions || []} predictionType="GG" />
+                <PredictionsList
+                  initialPredictions={ggPredictions}
+                  predictionType="GG"
+                  date={selectedDate}
+                />
               </TabsContent>
             </Tabs>
           )}

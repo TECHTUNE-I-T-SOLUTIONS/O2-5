@@ -28,19 +28,17 @@ function toDateString(d: Date) {
 
 type DayResult = Record<string, { processed: number; failed: number; skipped: number; matchCount: number } | { error: string }>
 
-async function runForDay(dateStr: string, types: string[]): Promise<DayResult> {
-  const targetDate = new Date(dateStr)
-  targetDate.setUTCHours(0, 0, 0, 0)
+async function runForDay(dateStr: string, types: string[], force = false, targetDate?: Date): Promise<DayResult> {
 
   const results: DayResult = {}
   for (const type of types) {
     try {
       if (type === 'OVER_2_5') {
-        results[type] = await processAllUpcomingPredictions(targetDate)
+        results[type] = await processAllUpcomingPredictions(targetDate, { force })
       } else if (type === 'WIN_DRAW') {
-        results[type] = await processAllWinDrawPredictions(targetDate)
+        results[type] = await processAllWinDrawPredictions(targetDate, { force })
       } else if (type === 'GG') {
-        results[type] = await processAllGGPredictions(targetDate)
+        results[type] = await processAllGGPredictions(targetDate, { force })
       } else {
         results[type] = { error: `Unknown prediction type: ${type}` }
       }
@@ -51,8 +49,10 @@ async function runForDay(dateStr: string, types: string[]): Promise<DayResult> {
   return results
 }
 
-async function handle(body: { date?: string; days?: string; predictionTypes?: string[] }) {
-  const dayCount = Math.min(Math.max(parseInt(String(body.days ?? '1'), 10) || 1, 1), 7)
+async function handle(body: { date?: string; days?: string; predictionTypes?: string[]; force?: boolean | string }) {
+ const force = body.force === true || String(body.force).toLowerCase() === 'true'
+ const wholeWindow = !body.date
+ const dayCount = wholeWindow ? 1 : Math.min(Math.max(parseInt(String(body.days ?? '1'), 10) || 1, 1), 7)
 
   const types = body.predictionTypes
     ? body.predictionTypes.filter((t: string) => ALL_TYPES.includes(t))
@@ -67,13 +67,13 @@ async function handle(body: { date?: string; days?: string; predictionTypes?: st
   for (let i = 0; i < dayCount; i++) {
     const d = addDays(baseDate, i)
     const dateStr = toDateString(d)
-    perDay[dateStr] = await runForDay(dateStr, types)
+    perDay[dateStr] = await runForDay(dateStr, types, force, wholeWindow ? undefined : d)
 
     // Record completion so the daily cron can skip days already fully processed.
     const results = perDay[dateStr]
     const completed = types.filter((t) => {
       const r = results[t]
-      return r && !('error' in r) && (r as { processed: number }).processed > 0
+      return r && !('error' in r) && ((r as { processed: number }).processed > 0 || (r as { skipped: number }).skipped > 0)
     })
     await supabase.from('fd_sync_status').upsert(
       {
@@ -89,7 +89,7 @@ async function handle(body: { date?: string; days?: string; predictionTypes?: st
     success: true,
     days: dayCount,
     from: toDateString(baseDate),
-    to: toDateString(addDays(baseDate, dayCount - 1)),
+    to: toDateString(addDays(baseDate, wholeWindow ? 7 : dayCount - 1)),
     predictionTypes: types,
     results: perDay
   }
@@ -109,7 +109,8 @@ export async function GET(request: Request) {
   const body = {
     date: searchParams.get('date') || undefined,
     days: searchParams.get('days') || '1',
-    predictionTypes: searchParams.get('types') ? searchParams.get('types')!.split(',') : undefined
+    predictionTypes: searchParams.get('types') ? searchParams.get('types')!.split(',') : undefined,
+ force: searchParams.get('force') || undefined
   }
   return NextResponse.json(await handle(body))
 }

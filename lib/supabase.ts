@@ -1,5 +1,12 @@
 import { createClient } from '@supabase/supabase-js'
 
+function dayRange(date?: string) {
+ const dateString = date || new Date(Date.now() + 60 * 60 * 1000).toISOString().slice(0, 10)
+ const start = new Date(`${dateString}T00:00:00Z`)
+ start.setUTCHours(start.getUTCHours() - 1, 0, 0, 0)
+ return { start, end: new Date(start.getTime() + 24 * 60 * 60 * 1000) }
+}
+
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || ''
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
 
@@ -227,15 +234,11 @@ export async function getFdMatches(limit?: number) {
 }
 
 export async function getFdPredictions(limit: number = 20, offset: number = 0, predictionType?: string, date?: string) {
-  // Get the target date at midnight UTC (convert Nigerian time to UTC)
-  const targetDate = date ? new Date(date) : new Date()
-  // Convert Nigerian time (UTC+1) to UTC by subtracting 1 hour
-  targetDate.setUTCHours(targetDate.getUTCHours() - 1, 0, 0, 0)
-  
-  // Get the next day for filtering
-  const nextDay = new Date(targetDate)
-  nextDay.setUTCDate(nextDay.getUTCDate() + 1)
-  
+  // Use the same Nigerian-day window as the generators so tabs and pagination agree.
+  const { start: targetDate, end: nextDay } = dayRange(date || undefined)
+  // The generated window is shared with all prediction algorithms.
+   
+     
   let query = supabase
     .from('fd_predictions')
     .select(`
@@ -280,8 +283,8 @@ export async function getFdPredictions(limit: number = 20, offset: number = 0, p
     // Filter by date range (target date to next day)
     .gte('match.utc_date', targetDate.toISOString())
     .lt('match.utc_date', nextDay.toISOString())
-    // Order by confidence score (highest first) to show best predictions
-    .order('confidence_score', { ascending: false })
+    // Keep pagination stable and aligned with the selected date.
+    .order('utc_date', { ascending: true, referencedTable: 'match' })
     .range(offset, offset + limit - 1)
 
   // Filter by prediction type if specified
@@ -298,17 +301,24 @@ export async function getFdPredictions(limit: number = 20, offset: number = 0, p
     const matchData = Array.isArray(pred.match) ? pred.match[0] : pred.match
     if (!matchData) return null
 
+ const unwrap = (value: any) => Array.isArray(value) ? value[0] : value
+ const homeTeam = unwrap(matchData.home_team)
+ const awayTeam = unwrap(matchData.away_team)
+ const competition = unwrap(matchData.competition)
+
     // Determine probability values with multiple fallback strategies
     const over25 = pred.over_2_5_prob ?? (pred as any).probability ?? 0
     const under25 = pred.under_2_5_prob ?? (pred as any).under_probability ?? 0
     const winDraw = pred.win_draw_prob ?? 0
     const gg = pred.gg_prob ?? 0
+ const resolvedType = pred.prediction_type ||
+  (pred.win_draw_prob !== null ? 'WIN_DRAW' : pred.gg_prob !== null ? 'GG' : 'OVER_2_5')
     
     // Create a clean, plain object for Next.js serialization
     return {
       id: Number(pred.id),
       match_id: Number(pred.match_id),
-      prediction_type: pred.prediction_type || 'OVER_2_5',
+      prediction_type: resolvedType,
       over_2_5_prob: Number(over25),
       under_2_5_prob: Number(under25),
       predicted_over_2_5: pred.predicted_over_2_5 !== undefined ? !!pred.predicted_over_2_5 : (Number(over25) > Number(under25)),
@@ -340,15 +350,15 @@ export async function getFdPredictions(limit: number = 20, offset: number = 0, p
         utc_date: String(matchData.utc_date),
         status: String(matchData.status),
         home_team: {
-          name: String(matchData.home_team?.name || 'Unknown'),
-          crest: String(matchData.home_team?.crest || '')
+          name: String(homeTeam?.name || 'Unknown'),
+          crest: String(homeTeam?.crest || '')
         },
         away_team: {
-          name: String(matchData.away_team?.name || 'Unknown'),
-          crest: String(matchData.away_team?.crest || '')
+          name: String(awayTeam?.name || 'Unknown'),
+          crest: String(awayTeam?.crest || '')
         },
         competition: {
-          name: String(matchData.competition?.name || 'Unknown')
+          name: String(competition?.name || 'Unknown')
         }
       }
     }

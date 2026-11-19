@@ -15,10 +15,18 @@ import { Search, Filter, ArrowUpDown, Loader2 } from 'lucide-react'
 interface PredictionsListProps {
   initialPredictions: any[]
   predictionType?: 'OVER_2_5' | 'WIN_DRAW' | 'GG'
+ date?: string
 }
 
-export default function PredictionsList({ initialPredictions, predictionType = 'OVER_2_5' }: PredictionsListProps) {
+export default function PredictionsList({ initialPredictions, predictionType = 'OVER_2_5', date }: PredictionsListProps) {
   const [predictions, setPredictions] = useState(initialPredictions)
+
+ useEffect(() => {
+  setPredictions(initialPredictions)
+  setOffset(initialPredictions.length)
+  setHasMore(initialPredictions.length >= 20)
+  setStatusFilter('all')
+ }, [initialPredictions, predictionType, date])
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [sortBy, setSortBy] = useState('date_asc')
@@ -36,7 +44,8 @@ export default function PredictionsList({ initialPredictions, predictionType = '
     setIsLoadingMore(true)
     try {
       const typeParam = predictionType ? `&type=${predictionType}` : ''
-      const res = await fetch(`/api/predictions?limit=20&offset=${offset}${typeParam}`)
+      const dateParam = date ? `&date=${date}` : ''
+ const res = await fetch(`/api/predictions?limit=20&offset=${offset}${typeParam}${dateParam}`)
       const newData = await res.json()
       
       if (newData && newData.length > 0) {
@@ -208,7 +217,7 @@ export default function PredictionsList({ initialPredictions, predictionType = '
                   </div>
                   {pred.confidence_score > 0 && (
                     <div className="flex justify-between items-center">
-                      <span className="text-muted-foreground font-medium uppercase tracking-wider">AI Confidence</span>
+                      <span className="text-muted-foreground font-medium uppercase tracking-wider">Data confidence</span>
                       <span className="font-black text-foreground">{pred.confidence_score}%</span>
                     </div>
                   )}

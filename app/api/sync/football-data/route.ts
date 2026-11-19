@@ -45,31 +45,13 @@ export async function POST() {
     const tomorrow = new Date(today)
     tomorrow.setUTCDate(tomorrow.getUTCDate() + 1)
     
-    // Check sync status for today
-    const { data: syncStatus } = await supabase
-      .from('fd_sync_status')
-      .select('*')
-      .eq('sync_date', todayDate)
-      .single()
-    
-    if (syncStatus) {
-      const completedTypes = syncStatus.prediction_types_generated || []
-      console.log(`[SYNC] Today's sync already completed. Generated types: ${completedTypes.join(', ')}`)
-      
-      // If all types are already generated, return early
-      const allTypes = ['OVER_2_5', 'WIN_DRAW', 'GG']
-      const isComplete = allTypes.every(type => completedTypes.includes(type))
-      
-      if (isComplete) {
-        return NextResponse.json({ 
-          success: true, 
-          message: 'All predictions already generated for today',
-          alreadyComplete: true,
-          syncStatus
-        })
-      }
-    }
-    
+ // Sync status is informational only; algorithms skip rows already up to date.
+ const { data: syncStatus } = await supabase
+ .from('fd_sync_status')
+ .select('*')
+ .eq('sync_date', todayDate)
+ .single()
+
     const { count: matchCount } = await supabase
       .from('fd_matches')
       .select('id', { count: 'exact', head: true })
@@ -77,7 +59,7 @@ export async function POST() {
       .gte('utc_date', today.toISOString())
       .lt('utc_date', tomorrow.toISOString())
     
-    const hasTodayData = matchCount > 0
+    const hasTodayData = (matchCount || 0) > 0
     
     if (hasTodayData) {
       console.log(`[SYNC] Found ${matchCount} existing matches for today, skipping data sync`)
@@ -329,79 +311,46 @@ export async function POST() {
     // 3. Run All Prediction Algorithms (only if data sync succeeded or we have existing data)
     console.log('[ALGO] Starting probability engines...')
     
-    let predictionResults = { over25: 0, winDraw: 0, gg: 0, over25Failed: 0, winDrawFailed: 0, ggFailed: 0 }
-    
-    try {
-      // Over 2.5 / Under 2.5 predictions
-      console.log('[ALGO] Running Over/Under 2.5 predictions...')
-      await processAllUpcomingPredictions()
-      predictionResults.over25 = 1
-    } catch (error: any) {
-      console.error('[ALGO] Over/Under 2.5 predictions failed:', error.message)
-      predictionResults.over25Failed = 1
-    }
-    
-    try {
-      // Win/Draw predictions
-      console.log('[ALGO] Running Win/Draw predictions...')
-      await processAllWinDrawPredictions()
-      predictionResults.winDraw = 1
-    } catch (error: any) {
-      console.error('[ALGO] Win/Draw predictions failed:', error.message)
-      predictionResults.winDrawFailed = 1
-    }
-    
-    try {
-      // GG (Both Teams to Score) predictions
-      console.log('[ALGO] Running GG predictions...')
-      await processAllGGPredictions()
-      predictionResults.gg = 1
-    } catch (error: any) {
-      console.error('[ALGO] GG predictions failed:', error.message)
-      predictionResults.ggFailed = 1
-    }
+ const summaries: Record<string, { processed: number; failed: number; skipped: number; matchCount: number } | { error: string }> = {}
+ const jobs = [
+ ['OVER_2_5', processAllUpcomingPredictions],
+ ['WIN_DRAW', processAllWinDrawPredictions],
+ ['GG', processAllGGPredictions]
+ ] as const
 
-    console.log('[SYNC] Summary:')
-    console.log(`- ${syncMessage}`)
-    console.log(`- Predictions: Over 2.5 (${predictionResults.over25 ? '✓' : '✗'}), Win/Draw (${predictionResults.winDraw ? '✓' : '✗'}), GG (${predictionResults.gg ? '✓' : '✗'})`)
+ for (const [type, run] of jobs) {
+ try {
+ summaries[type] = await run()
+ } catch (error: any) {
+ summaries[type] = { error: error.message }
+ console.error(`[ALGO] ${type} predictions failed:`, error.message)
+ }
+ }
 
-    const successfulPredictions = predictionResults.over25 + predictionResults.winDraw + predictionResults.gg
-    const totalPredictions = 3
+ const isHealthy = (type: string) => {
+ const result = summaries[type]
+ return !!result && !('error' in result) && (result.processed > 0 || result.skipped > 0)
+ }
+ const successfulPredictions = jobs.filter(([type]) => isHealthy(type)).length
+ const totalPredictions = jobs.length
+ const completedTypes = jobs.map(([type]) => type).filter(isHealthy)
 
-    // Update sync status
-    const completedTypes = []
-    if (predictionResults.over25) completedTypes.push('OVER_2_5')
-    if (predictionResults.winDraw) completedTypes.push('WIN_DRAW')
-    if (predictionResults.gg) completedTypes.push('GG')
+ await supabase.from('fd_sync_status').upsert({
+ sync_date: todayDate,
+ prediction_types_generated: completedTypes,
+ matches_synced: matchCount || 0
+ }, { onConflict: 'sync_date' })
 
-    if (syncStatus) {
-      // Update existing sync status
-      await supabase
-        .from('fd_sync_status')
-        .update({
-          prediction_types_generated: [...(syncStatus.prediction_types_generated || []), ...completedTypes],
-          matches_synced: matchCount || 0
-        })
-        .eq('sync_date', todayDate)
-    } else {
-      // Create new sync status
-      await supabase
-        .from('fd_sync_status')
-        .insert({
-          sync_date: todayDate,
-          prediction_types_generated: completedTypes,
-          matches_synced: matchCount || 0
-        })
-    }
+ console.log('[SYNC] Summary:', syncMessage, summaries)
 
-    return NextResponse.json({ 
-      success: true, 
-      message: `${syncMessage}. ${successfulPredictions}/${totalPredictions} prediction types completed.`,
-      usedFallback: useFallback,
-      predictions: predictionResults,
-      successRate: `${successfulPredictions}/${totalPredictions}`,
-      alreadyComplete: false
-    })
+ return NextResponse.json({
+ success: true,
+ message: `${syncMessage}. ${successfulPredictions}/${totalPredictions} prediction markets up to date.`,
+ usedFallback: useFallback,
+ predictions: summaries,
+ successRate: `${successfulPredictions}/${totalPredictions}`,
+ alreadyComplete: false
+ })
   } catch (error: any) {
     console.error('API Sync Error:', error)
     return NextResponse.json({ success: false, error: error.message }, { status: 500 })

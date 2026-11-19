@@ -137,86 +137,25 @@ export function PredictionDetailsModal({
                   <div className="text-3xl font-black text-accent">
                     {display.probability}%
                   </div>
-                  <div className="text-xs text-muted-foreground">Confidence</div>
+                  <div className="text-xs text-muted-foreground">Model probability</div>
                 </div>
                 {prediction.confidence_score !== undefined && (
                   <div className="flex-1">
                     <div className="text-3xl font-black text-foreground">
                       {prediction.confidence_score}%
                     </div>
-                    <div className="text-xs text-muted-foreground">Score</div>
+                    <div className="text-xs text-muted-foreground">Data confidence</div>
                   </div>
                 )}
               </div>
             </div>
 
-            {/* Criteria Met */}
-            {prediction.criteria_met && prediction.criteria_met.length > 0 && (
-              <div>
-                <h3 className="text-sm font-bold mb-3 uppercase tracking-wide">Criteria Analysis ({prediction.criteria_met.length} met)</h3>
-                <div className="space-y-2">
-                  {prediction.criteria_met.map((criterion, index) => (
-                    <div key={index} className="flex items-start gap-2 text-sm">
-                      <div className="w-2 h-2 rounded-full bg-green-500 mt-1.5 shrink-0" />
-                      <span className="text-muted-foreground">{criterion}</span>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-3 text-xs text-muted-foreground">
-                  ✓ Minimum 2 criteria requirement met
-                </div>
-              </div>
-            )}
-
-            {/* Criteria Validation Summary */}
-            <div className="bg-muted/50 rounded-lg p-4 border">
-              <h3 className="text-sm font-bold mb-3 uppercase tracking-wide">Criteria Validation Summary</h3>
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="flex flex-col">
-                  <span className="text-muted-foreground mb-1">Criteria Met</span>
-                  <span className="text-lg font-bold text-green-500">{prediction.criteria_met?.length || 0}</span>
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-muted-foreground mb-1">Required Minimum</span>
-                  <span className="text-lg font-bold">2</span>
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-muted-foreground mb-1">Confidence Score</span>
-                  <span className="text-lg font-bold text-accent">{prediction.confidence_score || 0}%</span>
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-muted-foreground mb-1">Verdict Status</span>
-                  <span className={`text-lg font-bold ${(prediction.criteria_met?.length || 0) >= 2 ? 'text-green-500' : 'text-yellow-500'}`}>
-                    {(prediction.criteria_met?.length || 0) >= 2 ? 'Valid' : 'Weak'}
-                  </span>
-                </div>
-              </div>
-              <div className="mt-3 pt-3 border-t text-xs text-muted-foreground">
-                {(prediction.criteria_met?.length || 0) >= 2 
-                  ? '✓ This prediction meets the minimum 2 criteria requirement and is considered reliable.'
-                  : '⚠ This prediction has weak criteria support. Use with caution.'}
-              </div>
-            </div>
-
-            {/* Algorithm Analysis */}
+            {/* Model analysis */}
             {prediction.analysis_explanation && (
               <div>
-                <h3 className="text-sm font-bold mb-3 uppercase tracking-wide">Algorithm Analysis</h3>
+                <h3 className="text-sm font-bold mb-3 uppercase tracking-wide">Model analysis</h3>
                 <div className="bg-muted/30 rounded-lg p-4 text-sm text-muted-foreground">
                   {prediction.analysis_explanation}
-                </div>
-              </div>
-            )}
-
-            {/* AI Explanation */}
-            {prediction.ai_explanation && (
-              <div>
-                <h3 className="text-sm font-bold mb-3 uppercase tracking-wide flex items-center gap-2">
-                  <span>AI Enhanced Analysis</span>
-                  <Badge variant="outline" className="text-xs">✨ AI</Badge>
-                </h3>
-                <div className="bg-accent/10 rounded-lg p-4 text-sm border border-accent/20">
-                  {prediction.ai_explanation}
                 </div>
               </div>
             )}
