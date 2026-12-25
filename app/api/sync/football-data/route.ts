@@ -15,6 +15,7 @@ import {
 import { processAllUpcomingPredictions } from '@/lib/over25-algorithm'
 import { processAllWinDrawPredictions } from '@/lib/win-draw-algorithm-enhanced'
 import { processAllGGPredictions } from '@/lib/gg-algorithm-enhanced'
+import { syncSofaScoreFootballData } from '@/lib/sofascore-sync'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -44,6 +45,15 @@ export async function POST() {
     // Get end of today (midnight tomorrow)
     const tomorrow = new Date(today)
     tomorrow.setUTCDate(tomorrow.getUTCDate() + 1)
+
+    // SofaScore is the primary source of truth. If it succeeds, hasTodayData
+    // below is true and the legacy provider sync is skipped.
+    try {
+      const sofaSync = await syncSofaScoreFootballData({ start: today, end: tomorrow })
+      console.log('[SYNC] SofaScore sync completed:', sofaSync)
+    } catch (sofaError: any) {
+      console.warn('[SYNC] SofaScore sync failed:', sofaError.message)
+    }
     
  // Sync status is informational only; algorithms skip rows already up to date.
  const { data: syncStatus } = await supabase

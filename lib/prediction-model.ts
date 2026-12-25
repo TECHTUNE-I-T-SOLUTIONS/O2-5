@@ -1,6 +1,16 @@
 import { createClient } from '@supabase/supabase-js'
+import {
+  getSofaScoreMatchDetails,
+  getSofaScoreMatchLineups,
+  getSofaScoreMatchStatistics,
+  getSofaScoreStandings,
+  getSofaScoreTeamPlayers,
+  getSofaScoreTeamTopPlayers
+} from './sofascore-api'
+import { findFlashScoreMatch, getFlashScoreMatchData } from './flashscore-mapping'
+import { loadUnderstatXGAverages, loadOpenLigaDbMotivation } from './external-sources'
 
-export const MODEL_VERSION = 'poisson-v2'
+export const MODEL_VERSION = 'criteria-v1'
 export const PREDICTION_WINDOW_DAYS = 8
 
 const supabase = createClient(
@@ -26,6 +36,9 @@ interface VenueStats {
   ga: number
   cleanSheets: number
   scoringGames: number
+  wins: number
+  draws: number
+  losses: number
 }
 
 export interface TeamStats {
@@ -35,7 +48,7 @@ export interface TeamStats {
   wins: number
   draws: number
   losses: number
-  recent: Array<{ utc_date: string; gf: number; ga: number; result: 'W' | 'D' | 'L' }>
+  recent: Array<{ id: number; utc_date: string; home: boolean; gf: number; ga: number; result: 'W' | 'D' | 'L' }>
 }
 
 export interface PredictionContext {
@@ -49,6 +62,40 @@ export interface PredictionContext {
   home: TeamStats
   away: TeamStats
   h2h: MatchRow[]
+  homeRestDays: number | null
+  awayRestDays: number | null
+  sofa: {
+    homeTop2Scorers: number[]
+    awayTopScorers: number[]
+    homeTopDefenders: number[]
+    awayTopDefenders: number[]
+    homeTop2ScorerNames: string[]
+    awayTopScorerNames: string[]
+    homeTopDefenderNames: string[]
+    awayTopDefenderNames: string[]
+    homeLineup: Set<number>
+    awayLineup: Set<number>
+    homeXG: number | null
+    awayXG: number | null
+    homeShotsOnTarget: number | null
+    awayShotsOnTarget: number | null
+    homeCorners: number | null
+    awayCorners: number | null
+    homeMotivation: boolean | null
+    awayMotivation: boolean | null
+    matchIsOpenGame: boolean | null
+    isDerby: boolean | null
+  }
+  flash: {
+    homeXG: number | null
+    awayXG: number | null
+    homeShotsOnTarget: number | null
+    awayShotsOnTarget: number | null
+    homeCorners: number | null
+    awayCorners: number | null
+    availableNames: Set<string>
+    missingNames: Set<string>
+  }
   expectedHomeGoals: number
   expectedAwayGoals: number
   probabilities: {
@@ -158,11 +205,158 @@ async function loadGlobalMatches(cutoff: string) {
   })
 }
 
+async function loadSofaScoreContext(
+  matchId: number,
+  homeTeamId: number,
+  awayTeamId: number,
+  competitionId: number | null,
+  seasonYear: number | null
+) {
+  const empty = {
+    homeTop2Scorers: [] as number[],
+    awayTopScorers: [] as number[],
+    homeTopDefenders: [] as number[],
+    awayTopDefenders: [] as number[],
+    homeTop2ScorerNames: [] as string[],
+    awayTopScorerNames: [] as string[],
+    homeTopDefenderNames: [] as string[],
+    awayTopDefenderNames: [] as string[],
+    homeLineup: new Set<number>(),
+    awayLineup: new Set<number>(),
+    homeXG: null as number | null,
+    awayXG: null as number | null,
+    homeShotsOnTarget: null as number | null,
+    awayShotsOnTarget: null as number | null,
+    homeCorners: null as number | null,
+    awayCorners: null as number | null,
+    homeMotivation: null as boolean | null,
+    awayMotivation: null as boolean | null,
+    matchIsOpenGame: null as boolean | null,
+    isDerby: null as boolean | null
+  }
+
+  try {
+    const details = await cached(`sofa:details:${matchId}`, () => getSofaScoreMatchDetails(matchId))
+    const uniqueTournamentId = details?.uniqueTournament?.id
+    const seasonId = details?.season?.id
+
+    const [lineups, statistics, standings, homeTopPlayers, awayTopPlayers, homePlayers, awayPlayers] = await Promise.all([
+      cached(`sofa:lineups:${matchId}`, () => getSofaScoreMatchLineups(matchId)).catch(() => null),
+      cached(`sofa:stats:${matchId}`, () => getSofaScoreMatchStatistics(matchId)).catch(() => [] as any[]),
+      uniqueTournamentId && seasonId ? cached(`sofa:standings:${uniqueTournamentId}:${seasonId}`, () => getSofaScoreStandings(uniqueTournamentId, seasonId)).catch(() => []) : Promise.resolve([]),
+      uniqueTournamentId && seasonId ? cached(`sofa:top:${homeTeamId}:${uniqueTournamentId}:${seasonId}`, () => getSofaScoreTeamTopPlayers(homeTeamId, uniqueTournamentId, seasonId)).catch(() => null) : Promise.resolve(null),
+      uniqueTournamentId && seasonId ? cached(`sofa:top:${awayTeamId}:${uniqueTournamentId}:${seasonId}`, () => getSofaScoreTeamTopPlayers(awayTeamId, uniqueTournamentId, seasonId)).catch(() => null) : Promise.resolve(null),
+      cached(`sofa:players:${homeTeamId}`, () => getSofaScoreTeamPlayers(homeTeamId)).catch(() => null),
+      cached(`sofa:players:${awayTeamId}`, () => getSofaScoreTeamPlayers(awayTeamId)).catch(() => null)
+    ])
+
+    const homeLineup = new Set<number>((lineups?.home?.players ?? []).map((p: any) => Number(p.id)))
+    const awayLineup = new Set<number>((lineups?.away?.players ?? []).map((p: any) => Number(p.id)))
+
+    const homeTop2Scorers = (homeTopPlayers?.goals ?? []).slice(0, 2).map((row: any) => Number(row.player?.id)).filter(Boolean)
+    const awayTopScorers = (awayTopPlayers?.goals ?? []).slice(0, 1).map((row: any) => Number(row.player?.id)).filter(Boolean)
+    const homeTopDefenders = (homePlayers?.players ?? []).filter((p: any) => ['D', 'G'].includes(p.position)).slice(0, 3).map((p: any) => Number(p.id)).filter(Boolean)
+    const awayTopDefenders = (awayPlayers?.players ?? []).filter((p: any) => ['D', 'G'].includes(p.position)).slice(0, 3).map((p: any) => Number(p.id)).filter(Boolean)
+
+    const statValues = new Map<string, { home: any; away: any }>()
+    for (const period of statistics ?? []) {
+      for (const group of period.groups ?? []) {
+        for (const item of group.statisticsItems ?? []) {
+          statValues.set(String(item.name).toLowerCase(), { home: item.homeValue ?? item.home, away: item.awayValue ?? item.away })
+        }
+      }
+    }
+    const toNumber = (value: any) => {
+      const n = Number(String(value ?? '').replace('%', ''))
+      return Number.isFinite(n) ? n : null
+    }
+    const xg = statValues.get('expected goals') ?? statValues.get('xg')
+    const shots = statValues.get('shots on target')
+    const corners = statValues.get('corner kicks') ?? statValues.get('corners')
+
+    const rows = (standings ?? []).flatMap((group: any) => group.rows ?? [])
+    const positionFor = (teamId: number) => rows.find((row: any) => Number(row.team?.id) === teamId)?.position ?? null
+    const homePosition = positionFor(homeTeamId)
+    const awayPosition = positionFor(awayTeamId)
+    const motivationFor = (position: number | null) => {
+      if (position === null || rows.length === 0) return null
+      return position <= 6 || position >= Math.max(1, rows.length - 3)
+    }
+
+    const roundName = String(details?.round?.name ?? '')
+    const matchIsOpenGame = roundName
+      ? (!/final|relegation/i.test(roundName))
+      : null
+
+    const homeTop2ScorerNames = (homeTopPlayers?.goals ?? []).slice(0, 2).map((row: any) => String(row.player?.name ?? '')).filter(Boolean)
+    const awayTopScorerNames = (awayTopPlayers?.goals ?? []).slice(0, 1).map((row: any) => String(row.player?.name ?? '')).filter(Boolean)
+    const homeTopDefenderNames = (homePlayers?.players ?? []).filter((p: any) => ['D', 'G'].includes(p.position)).slice(0, 3).map((p: any) => String(p.name ?? '')).filter(Boolean)
+    const awayTopDefenderNames = (awayPlayers?.players ?? []).filter((p: any) => ['D', 'G'].includes(p.position)).slice(0, 3).map((p: any) => String(p.name ?? '')).filter(Boolean)
+
+    return {
+      homeTop2Scorers,
+      awayTopScorers,
+      homeTopDefenders,
+      awayTopDefenders,
+      homeTop2ScorerNames,
+      awayTopScorerNames,
+      homeTopDefenderNames,
+      awayTopDefenderNames,
+      homeLineup,
+      awayLineup,
+      homeXG: xg ? toNumber(xg.home) : null,
+      awayXG: xg ? toNumber(xg.away) : null,
+      homeShotsOnTarget: shots ? toNumber(shots.home) : null,
+      awayShotsOnTarget: shots ? toNumber(shots.away) : null,
+      homeCorners: corners ? toNumber(corners.home) : null,
+      awayCorners: corners ? toNumber(corners.away) : null,
+      homeMotivation: motivationFor(homePosition),
+      awayMotivation: motivationFor(awayPosition),
+      matchIsOpenGame,
+      isDerby: null
+    }
+  } catch (error) {
+    console.warn(`[PREDICTION] SofaScore enrichment failed for match ${matchId}:`, error)
+    return empty
+  }
+}
+
+async function loadFlashScoreContext(homeTeamName: string, awayTeamName: string, utcDate: string) {
+  const empty = {
+    homeXG: null as number | null,
+    awayXG: null as number | null,
+    homeShotsOnTarget: null as number | null,
+    awayShotsOnTarget: null as number | null,
+    homeCorners: null as number | null,
+    awayCorners: null as number | null,
+    availableNames: new Set<string>(),
+    missingNames: new Set<string>()
+  }
+  try {
+    const matchId = await findFlashScoreMatch(homeTeamName, awayTeamName, utcDate)
+    if (!matchId) return empty
+    const data = await getFlashScoreMatchData(matchId)
+    return {
+      homeXG: data.homeXG,
+      awayXG: data.awayXG,
+      homeShotsOnTarget: data.homeShotsOnTarget,
+      awayShotsOnTarget: data.awayShotsOnTarget,
+      homeCorners: data.homeCorners,
+      awayCorners: data.awayCorners,
+      availableNames: data.availableNames,
+      missingNames: data.missingNames
+    }
+  } catch (error) {
+    console.warn(`[PREDICTION] FlashScore enrichment failed for ${homeTeamName} vs ${awayTeamName}:`, error)
+    return empty
+  }
+}
+
 function teamStats(matches: MatchRow[], teamId: number): TeamStats {
   const stats: TeamStats = {
     matches: 0,
-    home: { games: 0, gf: 0, ga: 0, cleanSheets: 0, scoringGames: 0 },
-    away: { games: 0, gf: 0, ga: 0, cleanSheets: 0, scoringGames: 0 },
+    home: { games: 0, gf: 0, ga: 0, cleanSheets: 0, scoringGames: 0, wins: 0, draws: 0, losses: 0 },
+    away: { games: 0, gf: 0, ga: 0, cleanSheets: 0, scoringGames: 0, wins: 0, draws: 0, losses: 0 },
     wins: 0,
     draws: 0,
     losses: 0,
@@ -186,11 +380,11 @@ function teamStats(matches: MatchRow[], teamId: number): TeamStats {
     if (gf > 0) venue.scoringGames++
 
     const result = gf > ga ? 'W' : gf === ga ? 'D' : 'L'
-    if (result === 'W') stats.wins++
-    else if (result === 'D') stats.draws++
-    else stats.losses++
+    if (result === 'W') { stats.wins++; venue.wins++ }
+    else if (result === 'D') { stats.draws++; venue.draws++ }
+    else { stats.losses++; venue.losses++ }
 
-    stats.recent.push({ utc_date: match.utc_date, gf, ga, result })
+    stats.recent.push({ id: match.id, utc_date: match.utc_date, home: isHome, gf, ga, result })
   }
 
   stats.recent.sort((a, b) => b.utc_date.localeCompare(a.utc_date))
@@ -272,7 +466,7 @@ function rate(value: number, games: number) {
 export async function loadPredictionContext(matchId: number): Promise<PredictionContext | null> {
   const { data: match, error } = await supabase
     .from('fd_matches')
-    .select('*, home_team:fd_teams!home_team_id(*), away_team:fd_teams!away_team_id(*)')
+    .select('*, home_team:fd_teams!home_team_id(*), away_team:fd_teams!away_team_id(*), competition:fd_competitions!competition_id(*)')
     .eq('id', matchId)
     .single()
 
@@ -306,6 +500,13 @@ export async function loadPredictionContext(matchId: number): Promise<Prediction
       (m.home_team_id === awayTeamId && m.away_team_id === homeTeamId)
     )
     .sort((a, b) => b.utc_date.localeCompare(a.utc_date))
+
+  const homeRestDays = homeTeamMatches.length
+    ? Math.round((new Date(cutoff).getTime() - new Date(homeTeamMatches[0].utc_date).getTime()) / (24 * 60 * 60 * 1000))
+    : null
+  const awayRestDays = awayTeamMatches.length
+    ? Math.round((new Date(cutoff).getTime() - new Date(awayTeamMatches[0].utc_date).getTime()) / (24 * 60 * 60 * 1000))
+    : null
 
   const homeAttack = smooth(
     home.home.games ? home.home.gf / home.home.games : league.home,
@@ -368,6 +569,31 @@ export async function loadPredictionContext(matchId: number): Promise<Prediction
   const confidence = Math.round(35 + coverage * 65)
   const reliable = league.count >= 15 && teamSamples >= 3
 
+  const [sofa, flash] = await Promise.all([
+    loadSofaScoreContext(matchId, homeTeamId, awayTeamId, competitionId, seasonYear),
+    loadFlashScoreContext(String(match.home_team?.name ?? ''), String(match.away_team?.name ?? ''), cutoff)
+  ])
+
+  // Supplement SofaScore/FlashScore with the free sources when they are null.
+  const externalXG = await loadUnderstatXGAverages(
+    String(match.home_team?.name ?? ''),
+    String(match.away_team?.name ?? ''),
+    cutoff,
+    seasonYear
+  )
+  if (sofa.homeXG === null && externalXG.homeXG !== null) sofa.homeXG = externalXG.homeXG
+  if (sofa.awayXG === null && externalXG.awayXG !== null) sofa.awayXG = externalXG.awayXG
+  if (flash.homeXG === null && externalXG.homeXG !== null) flash.homeXG = externalXG.homeXG
+  if (flash.awayXG === null && externalXG.awayXG !== null) flash.awayXG = externalXG.awayXG
+  const externalMot = await loadOpenLigaDbMotivation(
+    String(match.home_team?.name ?? ''),
+    String(match.away_team?.name ?? ''),
+    match.competition?.name ?? null,
+    seasonYear
+  )
+  if (sofa.homeMotivation === null && externalMot.homeMotivation !== null) sofa.homeMotivation = externalMot.homeMotivation
+  if (sofa.awayMotivation === null && externalMot.awayMotivation !== null) sofa.awayMotivation = externalMot.awayMotivation
+
   const dataFacts = [
     `${league.count} completed matches used through ${cutoff.slice(0, 10)}`,
     `Home ${rate(home.home.gf, home.home.games)} scored / ${rate(home.home.ga, home.home.games)} conceded per home match (n=${home.home.games})`,
@@ -390,6 +616,10 @@ export async function loadPredictionContext(matchId: number): Promise<Prediction
     home,
     away,
     h2h,
+    homeRestDays,
+    awayRestDays,
+    sofa,
+    flash,
     expectedHomeGoals,
     expectedAwayGoals,
     probabilities,
@@ -402,12 +632,12 @@ export async function loadPredictionContext(matchId: number): Promise<Prediction
 export function marketExplanation(context: PredictionContext, market: 'OVER_2_5' | 'WIN_DRAW' | 'GG') {
   const base = `${context.dataFacts.join('. ')}. Expected goals: ${context.expectedHomeGoals.toFixed(2)}-${context.expectedAwayGoals.toFixed(2)}.`
   if (market === 'OVER_2_5') {
-    return `${base} Poisson outcome model: Over 2.5 ${pct(context.probabilities.over25)}%, Under 2.5 ${pct(context.probabilities.under25)}%.`
+    return `${base} Criteria-based model: Over 2.5 ${pct(context.probabilities.over25)}%, Under 2.5 ${pct(context.probabilities.under25)}%.`
   }
   if (market === 'GG') {
-    return `${base} Poisson outcome model: both teams to score ${pct(context.probabilities.btts)}%, at least one clean sheet ${pct(1 - context.probabilities.btts)}%.`
+    return `${base} Criteria-based model: both teams to score ${pct(context.probabilities.btts)}%, at least one clean sheet ${pct(1 - context.probabilities.btts)}%.`
   }
-  return `${base} Poisson outcome model: home win ${pct(context.probabilities.homeWin)}%, draw ${pct(context.probabilities.draw)}%, away win ${pct(context.probabilities.awayWin)}%. Home win-or-draw ${pct(context.probabilities.homeDouble)}%, away win-or-draw ${pct(context.probabilities.awayDouble)}%.`
+  return `${base} Criteria-based model: home win ${pct(context.probabilities.homeWin)}%, draw ${pct(context.probabilities.draw)}%, away win ${pct(context.probabilities.awayWin)}%. Home win-or-draw ${pct(context.probabilities.homeDouble)}%, away win-or-draw ${pct(context.probabilities.awayDouble)}%.`
 }
 
 export function modelConfidence(context: PredictionContext) {

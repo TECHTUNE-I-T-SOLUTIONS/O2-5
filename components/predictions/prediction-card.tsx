@@ -114,11 +114,17 @@ export default function PredictionCard({ prediction }: PredictionCardProps) {
         <div className="flex justify-between items-center mb-6 sm:mb-8 gap-2 sm:gap-4">
           <div className="flex flex-col items-center gap-2 sm:gap-3 flex-1">
             <div className="relative w-10 h-10 sm:w-14 sm:h-14 p-1.5 sm:p-2 bg-background rounded-xl border border-border shadow-sm group-hover:shadow-accent/20 transition-all">
-              <img
-                src={localPrediction.match.home_team.crest}
-                alt={localPrediction.match.home_team.name}
-                className="w-full h-full object-contain"
-              />
+              {localPrediction.match.home_team.crest ? (
+                <img
+                  src={localPrediction.match.home_team.crest}
+                  alt={localPrediction.match.home_team.name}
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-xs font-black text-muted-foreground">
+                  {localPrediction.match.home_team.name.slice(0, 2).toUpperCase()}
+                </div>
+              )}
             </div>
             <span className="text-[10px] sm:text-xs font-bold text-center line-clamp-1 h-6 sm:h-8 flex items-center">{localPrediction.match.home_team.name}</span>
           </div>
@@ -129,11 +135,17 @@ export default function PredictionCard({ prediction }: PredictionCardProps) {
 
           <div className="flex flex-col items-center gap-2 sm:gap-3 flex-1">
             <div className="relative w-10 h-10 sm:w-14 sm:h-14 p-1.5 sm:p-2 bg-background rounded-xl border border-border shadow-sm group-hover:shadow-accent/20 transition-all">
-              <img
-                src={localPrediction.match.away_team.crest}
-                alt={localPrediction.match.away_team.name}
-                className="w-full h-full object-contain"
-              />
+              {localPrediction.match.away_team.crest ? (
+                <img
+                  src={localPrediction.match.away_team.crest}
+                  alt={localPrediction.match.away_team.name}
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-xs font-black text-muted-foreground">
+                  {localPrediction.match.away_team.name.slice(0, 2).toUpperCase()}
+                </div>
+              )}
             </div>
             <span className="text-[10px] sm:text-xs font-bold text-center line-clamp-1 h-6 sm:h-8 flex items-center">{localPrediction.match.away_team.name}</span>
           </div>
