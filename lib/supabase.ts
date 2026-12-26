@@ -168,8 +168,8 @@ export async function getLeagues() {
 
 export async function getFdMatches(limit?: number) {
   // Get today's date at midnight UTC to include all matches for the current day
-  const today = new Date()
-  today.setUTCHours(0, 0, 0, 0)
+  const nigeriaDate = new Date(Date.now() + 60 * 60 * 1000).toISOString().slice(0, 10)
+  const today = new Date(`${nigeriaDate}T00:00:00+01:00`)
   
   // Default to 50 if no limit specified
   const actualLimit = limit || 50

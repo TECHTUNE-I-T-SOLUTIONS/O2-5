@@ -17,9 +17,9 @@ export async function runSofaScoreSyncAndPredictions(targetDate?: Date) {
   const now = new Date()
   const utc = now.getTime() + (now.getTimezoneOffset() * 60000)
   const nigeriaTime = new Date(utc + 3600000)
-  const base = targetDate ? new Date(targetDate) : new Date(nigeriaTime)
-  base.setUTCHours(0, 0, 0, 0)
-  const baseDate = base.toISOString().slice(0, 10)
+  const nigeriaDate = nigeriaTime.toISOString().slice(0, 10)
+  const base = targetDate ? new Date(targetDate) : new Date(nigeriaDate + 'T00:00:00+01:00')
+  const baseDate = nigeriaDate
 
   const windowEnd = new Date(base)
   windowEnd.setUTCDate(windowEnd.getUTCDate() + 8)
