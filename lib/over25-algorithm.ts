@@ -11,6 +11,7 @@ import {
 } from './prediction-model'
 import { evaluateOver25Criteria, type Over25Criteria } from './market-criteria'
 import { normalizeTeamName } from './flashscore-mapping'
+import { computeDerivedStats } from './derived-stats'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -34,6 +35,10 @@ interface PredictionResult {
   homeFormStrength: number
   awayFormStrength: number
   defensiveStrength: number
+leaguePositionHome: number | null
+leaguePositionAway: number | null
+homeRecordLast3: string | null
+awayRecordLast3: string | null
   criteriaMet: string[]
   criteriaDetails: Over25Criteria
   confidenceScore: number
@@ -54,6 +59,7 @@ export async function calculateMatchPredictions(matchId: number): Promise<Predic
 
   const p = context.probabilities
   const h2hGoals = average(context.h2h.slice(0, 5).map(m => m.score_fulltime_home! + m.score_fulltime_away!))
+const derived = await computeDerivedStats(context.homeTeamId, context.awayTeamId, context.competitionId)
   const homeRecent5 = context.home.recent.slice(0, 5)
   const awayRecent5 = context.away.recent.slice(0, 5)
   const homeRecent10 = context.home.recent.slice(0, 10)
@@ -135,6 +141,10 @@ export async function calculateMatchPredictions(matchId: number): Promise<Predic
     homeFormStrength: formStrength(context.home.recent),
     awayFormStrength: formStrength(context.away.recent),
     defensiveStrength,
+    leaguePositionHome: derived.league_position_home,
+    leaguePositionAway: derived.league_position_away,
+    homeRecordLast3: derived.home_record_last_3,
+    awayRecordLast3: derived.away_record_last_3,
     criteriaMet: context.dataFacts,
     criteriaDetails: criteria,
     confidenceScore: modelConfidence(context),
@@ -188,6 +198,10 @@ export async function processAllUpcomingPredictions(
         home_form_strength: result.homeFormStrength,
         away_form_strength: result.awayFormStrength,
         defensive_strength: result.defensiveStrength,
+        league_position_home: result.leaguePositionHome,
+        league_position_away: result.leaguePositionAway,
+        home_record_last_3: result.homeRecordLast3,
+        away_record_last_3: result.awayRecordLast3,
         criteria_met: result.criteriaMet,
         criteria_details: result.criteriaDetails,
         confidence_score: result.confidenceScore,

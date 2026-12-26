@@ -11,6 +11,7 @@ import {
 } from './prediction-model'
 import { evaluateWinDrawCriteria, type WinDrawCriteria } from './market-criteria'
 import { normalizeTeamName } from './flashscore-mapping'
+import { computeDerivedStats } from './derived-stats'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -27,6 +28,8 @@ interface WinDrawResult {
   defensiveStrength: number
   homeRecordLast3: string
   awayRecordLast3: string
+  leaguePositionHome: number | null
+  leaguePositionAway: number | null
   criteriaMet: string[]
   criteriaDetails: WinDrawCriteria
   confidenceScore: number
@@ -49,6 +52,7 @@ export async function calculateWinDrawPredictions(matchId: number): Promise<WinD
   const winDrawProb = Math.round((selectedHome ? p.homeDouble : p.awayDouble) * 100)
   const concededAverage = (context.home.home.ga + context.away.away.ga) / 2
   const defensiveStrength = Math.max(0, Math.min(100, 100 - (concededAverage / context.league.home) * 100))
+  const derived = await computeDerivedStats(context.homeTeamId, context.awayTeamId, context.competitionId)
 
   const homeRecent = context.home.recent
   const awayRecent = context.away.recent
@@ -105,6 +109,8 @@ export async function calculateWinDrawPredictions(matchId: number): Promise<WinD
     defensiveStrength,
     homeRecordLast3: context.home.recent.slice(0, 3).map(m => m.result).join('') || 'N/A',
     awayRecordLast3: context.away.recent.slice(0, 3).map(m => m.result).join('') || 'N/A',
+    leaguePositionHome: derived.league_position_home,
+    leaguePositionAway: derived.league_position_away,
     criteriaMet: context.dataFacts,
     criteriaDetails: criteria,
     confidenceScore: modelConfidence(context),
@@ -151,6 +157,8 @@ export async function processAllWinDrawPredictions(
         defensive_strength: result.defensiveStrength,
         home_record_last_3: result.homeRecordLast3,
         away_record_last_3: result.awayRecordLast3,
+        league_position_home: result.leaguePositionHome,
+        league_position_away: result.leaguePositionAway,
         criteria_met: result.criteriaMet,
         criteria_details: result.criteriaDetails,
         confidence_score: result.confidenceScore,
